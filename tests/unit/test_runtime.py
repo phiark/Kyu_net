@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from frcnet.utils.runtime import resolve_pin_memory, resolve_runtime
+from frcnet.utils.runtime import autocast_device_type, resolve_pin_memory, resolve_runtime
 
 
 def test_resolve_runtime_prefers_mps(monkeypatch):
@@ -60,3 +60,9 @@ def test_resolve_runtime_rejects_unavailable_explicit_backend(monkeypatch):
 def test_resolve_pin_memory_auto():
     assert resolve_pin_memory("auto", resolve_runtime(requested_backend="cpu")) is False
 
+
+def test_autocast_device_type_uses_cuda_for_cuda_family(monkeypatch):
+    monkeypatch.setattr("frcnet.utils.runtime.is_cuda_available", lambda: True)
+
+    assert autocast_device_type(resolve_runtime(requested_backend="cuda", amp_enabled=True)) == "cuda"
+    assert autocast_device_type(resolve_runtime(requested_backend="cpu")) == "cpu"

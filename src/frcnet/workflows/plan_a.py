@@ -467,6 +467,9 @@ def _build_manifest_dataloader(
     num_workers = int(dataloader_config.get("num_workers", 0))
     persistent_workers = bool(dataloader_config.get("persistent_workers", False) and num_workers > 0)
     pin_memory_setting = dataloader_config.get("pin_memory", runtime_config.get("pin_memory", "auto"))
+    worker_kwargs: dict[str, Any] = {}
+    if num_workers > 0 and dataloader_config.get("prefetch_factor") is not None:
+        worker_kwargs["prefetch_factor"] = int(dataloader_config["prefetch_factor"])
     if bool(dataloader_config.get("source_balanced_sampling", False)):
         composition_config = dict(dataloader_config.get("batch_composition", {}))
         batch_sampler = SourceBalancedBatchSampler(
@@ -496,6 +499,7 @@ def _build_manifest_dataloader(
             persistent_workers=persistent_workers,
             pin_memory=resolve_pin_memory(pin_memory_setting, runtime_spec),
             collate_fn=collate_manifest_samples,
+            **worker_kwargs,
         )
     return DataLoader(
         dataset,
@@ -507,6 +511,7 @@ def _build_manifest_dataloader(
         pin_memory=resolve_pin_memory(pin_memory_setting, runtime_spec),
         collate_fn=collate_manifest_samples,
         generator=generator,
+        **worker_kwargs,
     )
 
 
@@ -528,6 +533,9 @@ def _build_validation_dataloader(
     num_workers = int(dataloader_config.get("num_workers", 0))
     persistent_workers = bool(dataloader_config.get("persistent_workers", False) and num_workers > 0)
     pin_memory_setting = dataloader_config.get("pin_memory", runtime_config.get("pin_memory", "auto"))
+    worker_kwargs: dict[str, Any] = {}
+    if num_workers > 0 and dataloader_config.get("prefetch_factor") is not None:
+        worker_kwargs["prefetch_factor"] = int(dataloader_config["prefetch_factor"])
     dataset = ManifestBackedVisionDataset(
         manifest_records=list(manifest_records),
         source_datasets=source_datasets,
@@ -542,6 +550,7 @@ def _build_validation_dataloader(
         persistent_workers=persistent_workers,
         pin_memory=resolve_pin_memory(pin_memory_setting, runtime_spec),
         collate_fn=collate_manifest_samples,
+        **worker_kwargs,
     )
 
 
@@ -1116,6 +1125,7 @@ def _run_training_epoch(
     optimizer: Optimizer,
     runtime_spec,
     loss_config: Mapping[str, Any] | None,
+    grad_scaler: torch.amp.GradScaler | None,
     progress_callback: Callable[[str], None] | None = None,
 ) -> TrainEpochSummary:
     batch_count = 0
@@ -1142,6 +1152,7 @@ def _run_training_epoch(
             optimizer=optimizer,
             runtime_spec=runtime_spec,
             loss_config=loss_config,
+            grad_scaler=grad_scaler,
         )
         trainable_samples += loss_breakdown.num_trainable_samples
         if loss_breakdown.optimizer_step_performed:
@@ -1356,6 +1367,11 @@ def train_plan_a_model(
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
     optimizer = _build_optimizer(model, train_config["optimizer"])
+    grad_scaler = (
+        torch.amp.GradScaler("cuda", enabled=True)
+        if runtime_spec.amp_enabled and runtime_spec.resolved_backend in {"cuda", "rocm"}
+        else None
+    )
     base_learning_rate = float(train_config["optimizer"]["lr"])
     if checkpoint_path is not None:
         checkpoint_payload = torch.load(checkpoint_path, map_location="cpu")
@@ -1537,6 +1553,7 @@ def train_plan_a_model(
                 optimizer=optimizer,
                 runtime_spec=runtime_spec,
                 loss_config=phase_loss_config,
+                grad_scaler=grad_scaler,
                 progress_callback=progress_callback,
             )
             epoch_history.append(epoch_summary)

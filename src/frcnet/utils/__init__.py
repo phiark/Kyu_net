@@ -1,6 +1,12 @@
 """Utility helpers for FRCNet."""
 
-from frcnet.utils.runtime import RuntimeSpec, move_batch_to_device, resolve_pin_memory, resolve_runtime
+from frcnet.utils.runtime import (
+    RuntimeSpec,
+    autocast_device_type,
+    move_batch_to_device,
+    resolve_pin_memory,
+    resolve_runtime,
+)
 from frcnet.utils.scoring import (
     completion_score,
     content_entropy,
@@ -12,6 +18,7 @@ from frcnet.utils.scoring import (
 
 __all__ = [
     "RuntimeSpec",
+    "autocast_device_type",
     "completion_score",
     "content_entropy",
     "move_batch_to_device",

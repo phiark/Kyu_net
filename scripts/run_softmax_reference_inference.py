@@ -25,7 +25,7 @@ from frcnet.evaluation.reference_baselines import (
     write_reference_score_records,
 )
 from frcnet.models import SoftmaxReferenceModel
-from frcnet.utils import resolve_pin_memory, resolve_runtime
+from frcnet.utils import autocast_device_type, resolve_pin_memory, resolve_runtime
 
 
 def _load_yaml_section(path: str | Path, section_name: str) -> dict[str, Any]:
@@ -61,14 +61,20 @@ def main() -> int:
     source_datasets = load_plan_a_source_datasets(protocol_config)
     manifest_records = read_manifest_jsonl(args.manifest_path)
     dataset = ManifestBackedVisionDataset(manifest_records, source_datasets, int(protocol_config["num_classes"]))
+    num_workers = int(dataloader_config.get("num_workers", 0))
+    worker_kwargs: dict[str, int] = {}
+    if num_workers > 0 and dataloader_config.get("prefetch_factor") is not None:
+        worker_kwargs["prefetch_factor"] = int(dataloader_config["prefetch_factor"])
     dataloader = DataLoader(
         dataset,
         batch_size=int(args.batch_size or dataloader_config.get("batch_size", 128)),
         shuffle=False,
         drop_last=False,
-        num_workers=int(dataloader_config.get("num_workers", 0)),
+        num_workers=num_workers,
+        persistent_workers=bool(dataloader_config.get("persistent_workers", False) and num_workers > 0),
         collate_fn=collate_manifest_samples,
         pin_memory=resolve_pin_memory(dataloader_config.get("pin_memory", "auto"), runtime_spec),
+        **worker_kwargs,
     )
 
     model = SoftmaxReferenceModel(
@@ -84,7 +90,8 @@ def main() -> int:
     with torch.no_grad():
         for batch_input in dataloader:
             image_batch = batch_input.image.to(runtime_spec.device, dtype=runtime_spec.dtype)
-            logits = model(image_batch)
+            with torch.amp.autocast(autocast_device_type(runtime_spec), enabled=runtime_spec.amp_enabled):
+                logits = model(image_batch)
             score_tensors = compute_softmax_reference_scores(logits, score_names)
             records.extend(
                 build_reference_score_records(

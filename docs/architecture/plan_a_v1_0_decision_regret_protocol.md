@@ -35,6 +35,25 @@ The reuse of V0.6C data protocols is deliberate: V1.0 changes the paper-facing
 evaluation contract, not the archived model/data split. Any architecture change
 belongs to a later version plan.
 
+### RTX 5090 High-Throughput Run
+
+Use `configs/study/plan_a_v1_0_decision_regret_seen_unseen_rtx5090.yaml` only
+for the dedicated RTX 5090 run. It keeps the V1.0 protocols, model family,
+evaluation config, and seed list fixed, but changes the hardware profile:
+
+- train config: `configs/train/plan_a_v1_0_rtx5090_high_throughput_curriculum.yaml`
+- reference config: `configs/reference/plan_a_v1_0_softmax_ce_reference_rtx5090.yaml`
+- study id: `2026-05-12_v1.0_decision_regret_seen_unseen_rtx5090`
+- runtime backend: `cuda`
+- AMP: enabled and consumed by the training/reference paths
+- train batch size: `512`
+- validation batch size: `1024`
+- dataloader workers: `8` for training, `4` for validation/inference
+
+This is a hardware-throughput variant, not a new evidence protocol. Report it
+under its own study id so it is not confused with the conservative baseline
+configuration.
+
 ## Decision Benchmark
 
 The benchmark is offline and uses exported `SampleAnalysisRecord` rows. It

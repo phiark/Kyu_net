@@ -21,6 +21,7 @@ from frcnet.evaluation.state_metrics import (
 )
 from frcnet.models import FRCNetModel, ModelOutput
 from frcnet.utils import (
+    autocast_device_type,
     move_batch_to_device,
     resolution_entropy,
     ternary_entropy_from_masses,
@@ -245,7 +246,8 @@ def run_inference_export(
     with torch.no_grad():
         for batch_input in dataloader:
             batch_on_device = move_batch_to_device(batch_input, runtime_spec)
-            model_output = model(batch_on_device.image)
+            with torch.amp.autocast(autocast_device_type(runtime_spec), enabled=runtime_spec.amp_enabled):
+                model_output = model(batch_on_device.image)
             sample_analysis_records.extend(
                 build_sample_analysis_records(
                     model_output=model_output,

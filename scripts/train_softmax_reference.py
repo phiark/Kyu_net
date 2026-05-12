@@ -17,7 +17,7 @@ REPO_ROOT = bootstrap_repo(configure_runtime_cache=True)
 
 from frcnet.data.plan_a import load_plan_a_source_datasets
 from frcnet.models import SoftmaxReferenceModel
-from frcnet.utils import resolve_pin_memory, resolve_runtime
+from frcnet.utils import autocast_device_type, resolve_pin_memory, resolve_runtime
 
 
 class _IdentityClassDataset(Dataset):
@@ -75,13 +75,19 @@ def main() -> int:
     source_datasets = load_plan_a_source_datasets(reference_protocol_config)
     train_dataset = _IdentityClassDataset(source_datasets["cifar10"])
     dataloader_config = dict(reference_config.get("dataloader", {}))
+    num_workers = int(dataloader_config.get("num_workers", 0))
+    worker_kwargs: dict[str, int] = {}
+    if num_workers > 0 and dataloader_config.get("prefetch_factor") is not None:
+        worker_kwargs["prefetch_factor"] = int(dataloader_config["prefetch_factor"])
     dataloader = DataLoader(
         train_dataset,
         batch_size=int(dataloader_config.get("batch_size", 128)),
         shuffle=bool(dataloader_config.get("shuffle", True)),
         drop_last=bool(dataloader_config.get("drop_last", True)),
-        num_workers=int(dataloader_config.get("num_workers", 0)),
+        num_workers=num_workers,
+        persistent_workers=bool(dataloader_config.get("persistent_workers", False) and num_workers > 0),
         pin_memory=resolve_pin_memory(dataloader_config.get("pin_memory", "auto"), runtime_spec),
+        **worker_kwargs,
     )
 
     torch.manual_seed(int(reference_config.get("seed", 7)))
@@ -97,6 +103,11 @@ def main() -> int:
         weight_decay=float(optimizer_config.get("weight_decay", 0.0)),
     )
     epoch_count = int(reference_config.get("epochs", 1))
+    grad_scaler = (
+        torch.amp.GradScaler("cuda", enabled=True)
+        if runtime_spec.amp_enabled and runtime_spec.resolved_backend in {"cuda", "rocm"}
+        else None
+    )
     history: list[dict[str, float | int]] = []
     for epoch in range(1, epoch_count + 1):
         model.train()
@@ -107,10 +118,16 @@ def main() -> int:
             image_batch = image_batch.to(runtime_spec.device, dtype=runtime_spec.dtype)
             label_batch = label_batch.to(runtime_spec.device)
             optimizer.zero_grad(set_to_none=True)
-            logits = model(image_batch)
-            loss = torch.nn.functional.cross_entropy(logits, label_batch)
-            loss.backward()
-            optimizer.step()
+            with torch.amp.autocast(autocast_device_type(runtime_spec), enabled=runtime_spec.amp_enabled):
+                logits = model(image_batch)
+                loss = torch.nn.functional.cross_entropy(logits, label_batch)
+            if grad_scaler is None or not runtime_spec.amp_enabled:
+                loss.backward()
+                optimizer.step()
+            else:
+                grad_scaler.scale(loss).backward()
+                grad_scaler.step(optimizer)
+                grad_scaler.update()
             batch_size = int(label_batch.shape[0])
             loss_sum += float(loss.item()) * batch_size
             correct += int((logits.argmax(dim=1) == label_batch).sum().item())

@@ -95,6 +95,10 @@ def resolve_pin_memory(pin_memory: str | bool, runtime_spec: RuntimeSpec) -> boo
     return runtime_spec.resolved_backend in {"cuda", "rocm"}
 
 
+def autocast_device_type(runtime_spec: RuntimeSpec) -> str:
+    return "cuda" if runtime_spec.resolved_backend in {"cuda", "rocm"} else "cpu"
+
+
 def move_batch_to_device(batch_input: BatchInput, runtime_spec: RuntimeSpec) -> BatchInput:
     candidate_class_mask = batch_input.candidate_class_mask
     if candidate_class_mask is not None:
